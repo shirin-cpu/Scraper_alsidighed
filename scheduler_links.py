@@ -12,30 +12,68 @@ Stop:
 
 Options:
     --interval HOURS   Hours between each run (default: 24 = once per day)
-    --run-once         Run once and exit (useful for testing)
+    --run-once         Run once and exit
+    --at HH:MM         Wait until this time today, run once as a test, then exit
     --out FILE         Output .jsonl file (default: data/links.jsonl)
     --sites SITE ...   Fetch only specific sites (default: all 9)
-    --date DATE        Override date to fetch (YYYY-MM-DD); only used with --run-once
+    --date DATE        Override date to fetch (YYYY-MM-DD)
 """
 
 import argparse
+import csv
 import json
 import os
+import shutil
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
+from dotenv import load_dotenv
+
+load_dotenv()
 
 from fetch_links import fetch_links, ALL_SITE_NAMES
 from stats_links import (
     RunStats,
     create_run_folder,
+    get_run_folder,
     print_summary,
     save_csv,
-    send_error_email,
-    SCHEDULED_RECIPIENTS,
+    send_slack_stats,
 )
+from verify import run_verify
+
+
+BACKUP_DIR_OVERSIGT   = Path("/Users/shirinbagheri/Library/CloudStorage/OneDrive-ANTAL/ogtal-project - Dokumenter/1. Projects/Slots- og Kulturstyrelsen/Alsidighed i medierne/Data/Rådata/01_artikel_oversigt")
+BACKUP_DIR_FULDTEKST  = Path("/Users/shirinbagheri/Library/CloudStorage/OneDrive-ANTAL/ogtal-project - Dokumenter/1. Projects/Slots- og Kulturstyrelsen/Alsidighed i medierne/Data/Rådata/02_artikel_fuldtekst")
+
+LINKS_CSV_FIELDS = ["url", "site", "title", "published_at", "lang", "collected_at"]
+
+
+def _copy_file_to(src: Path, dest_dir: Path):
+    """Copy a single file into dest_dir/run_folder_name/, creating dirs as needed."""
+    if not src.exists():
+        return
+    dest = dest_dir / src.parent.name
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.copy2(src, dest / src.name)
+        log(f"  [backup] {src.name} → {dest}/")
+    except Exception as exc:
+        log(f"  [backup] Feil ved kopiering av {src.name}: {exc}")
+
+
+def _copy_to_backup(run_folder: Path):
+    """
+    Copy run folder contents to OneDrive:
+      links.csv + stats_links.csv → 01_artikel_oversigt/<run>/
+      verify_stats.csv            → 02_artikel_fuldtekst/<run>/
+    """
+    for filename in ["links.csv", "links.jsonl", "stats_links.csv"]:
+        _copy_file_to(run_folder / filename, BACKUP_DIR_OVERSIGT)
+
+    _copy_file_to(run_folder / "verify_stats.csv", BACKUP_DIR_FULDTEKST)
 
 
 def log(msg: str):
@@ -53,20 +91,15 @@ def load_config(path: str = "config.yml") -> dict:
 # One collection cycle
 # ---------------------------------------------------------------------------
 
-def run_cycle(cfg: dict, active_sites: list, out_path: Path, fetch_date: str = None):
-    """
-    Fetch links for yesterday (or fetch_date), write to out_path,
-    print statistics, save CSV, and email on error.
-    """
-    api_key   = os.getenv("EVENTREGISTRY_API_KEY", cfg.get("api_key", "4ee3818e-96db-45e4-b50d-5b28680909cf"))
-    email_cfg = cfg.get("email", {})
+def run_cycle(cfg: dict, active_sites: list, fetch_date: str = None, run_type: str = "scheduled"):
+    api_key = os.getenv("EVENTREGISTRY_API_KEY", cfg.get("api_key", "4ee3818e-96db-45e4-b50d-5b28680909cf"))
 
     if not fetch_date:
         fetch_date = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
 
     log(f"=== Innsamlingssyklus starter — dato: {fetch_date} ===")
     create_run_folder()
-    run_stats = RunStats("scheduled")
+    run_stats = RunStats(run_type)
 
     records = []
     per_site_counts = {}
@@ -88,18 +121,34 @@ def run_cycle(cfg: dict, active_sites: list, out_path: Path, fetch_date: str = N
             error = None if count > 0 else "0 lenker hentet"
             run_stats.record(site, count, error)
 
-    # Append to JSONL
+    # Save links to run folder as both JSONL and CSV
+    run_folder = get_run_folder()
     if records:
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(out_path, "a", encoding="utf-8") as f:
+        # JSONL
+        links_jsonl_path = run_folder / "links.jsonl"
+        with open(links_jsonl_path, "w", encoding="utf-8") as f:
             for r in records:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        # CSV
+        links_csv_path = run_folder / "links.csv"
+        with open(links_csv_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=LINKS_CSV_FIELDS)
+            writer.writeheader()
+            writer.writerows(records)
+        log(f"  {len(records)} lenker skrevet til {run_folder}/")
 
-    log(f"=== Syklus ferdig — {len(records)} lenker skrevet til {out_path} ===")
+    log(f"=== Syklus ferdig — {len(records)} lenker i {run_folder}/ ===")
 
     print_summary(run_stats)
     save_csv(run_stats)
-    send_error_email(run_stats, SCHEDULED_RECIPIENTS, email_cfg)
+
+    # Verify 3 URLs per site and save to run folder
+    run_verify(links_csv=run_folder / "links.csv")
+
+    send_slack_stats(run_stats)
+
+    # Copy run folder to OneDrive backup
+    _copy_to_backup(run_folder)
 
 
 # ---------------------------------------------------------------------------
@@ -119,27 +168,58 @@ if __name__ == "__main__":
         help="Run once and exit (useful for testing)",
     )
     parser.add_argument(
-        "--out", default="data/links.jsonl",
-        help="Output .jsonl file (default: data/links.jsonl)",
-    )
-    parser.add_argument(
         "--sites", nargs="+", default=None,
         choices=ALL_SITE_NAMES, metavar="SITE",
         help=f"Sites to include (default: all). Choices: {', '.join(ALL_SITE_NAMES)}",
     )
     parser.add_argument(
+        "--at", default=None, metavar="HH:MM",
+        help="Vent til dette tidspunktet i dag, kjør én gang som test og avslutt (f.eks. --at 11:15)",
+    )
+    parser.add_argument(
         "--date", default=None,
-        help="Override date to fetch (YYYY-MM-DD); only used with --run-once",
+        help="Override date to fetch (YYYY-MM-DD)",
     )
     args = parser.parse_args()
 
     cfg              = load_config()
     active_sites     = args.sites or ALL_SITE_NAMES
-    out_path         = Path(args.out)
     interval_seconds = args.interval * 3600
 
+    # --- --at HH:MM: vent til gitt tidspunkt, kjør én gang som test ---
+    if args.at:
+        try:
+            target = datetime.strptime(args.at, "%H:%M").replace(
+                year=datetime.now().year,
+                month=datetime.now().month,
+                day=datetime.now().day,
+            )
+        except ValueError:
+            log(f"Ugyldig tidsformat '{args.at}' — bruk HH:MM, f.eks. --at 11:15")
+            raise SystemExit(1)
+
+        now = datetime.now()
+        wait_seconds = (target - now).total_seconds()
+        if wait_seconds < 0:
+            log(f"Kl. {args.at} er allerede passert i dag.")
+            raise SystemExit(1)
+
+        log(f"Venter til kl. {args.at} ({int(wait_seconds // 60)} min) — testkjøring.")
+        log("Trykk Ctrl+C for å avbryte.")
+        try:
+            time.sleep(wait_seconds)
+        except KeyboardInterrupt:
+            log("Avbrutt.")
+            raise SystemExit(0)
+
+        log(f"--- Testkjøring kl. {args.at} ---")
+        run_cycle(cfg, active_sites, fetch_date=args.date, run_type="test")
+        log("Testkjøring ferdig — avslutter.")
+        raise SystemExit(0)
+
+    # --- Vanlig modus ---
     if args.run_once:
-        log("Test run — vil kjøre én gang og avslutte.")
+        log("Kjører én gang og avslutter.")
     else:
         log("Scheduler startet")
         log(f"  Aviser   : {', '.join(active_sites)}")
@@ -152,7 +232,7 @@ if __name__ == "__main__":
     try:
         while True:
             log(f"--- Kjøring #{run} ---")
-            run_cycle(cfg, active_sites, out_path, fetch_date=args.date if args.run_once else None)
+            run_cycle(cfg, active_sites, fetch_date=args.date if args.run_once else None)
             run += 1
 
             if args.run_once:

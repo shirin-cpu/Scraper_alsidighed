@@ -1,25 +1,18 @@
 """
-stats_links.py — Statistics, CSV logging, and error email for EventRegistry link collection.
+stats_links.py — Statistics, CSV logging, and Slack notifications for EventRegistry link collection.
 
-Test mode  → errors emailed to: shirin@ogtal.dk
-Scheduled  → errors emailed to: shirin@ogtal.dk + edin@ogtal.dk
-
-SMTP credentials are read from environment variables (preferred) or config.yml:
-  SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM
+Slack webhook URL is read from the SLACK_WEBHOOK_URL environment variable (set in .env).
 """
 
 import csv
+import json
 import os
-import smtplib
+import urllib.request
 from datetime import datetime, timezone
-from email.mime.text import MIMEText
 from pathlib import Path
 
-CSV_FIELDS   = ["timestamp", "run_type", "site", "links_collected", "status", "error"]
-RUN_MARKER   = Path("data/.current_run_links")   # pointer to active run folder
-
-TEST_RECIPIENTS       = ["shirin@ogtal.dk"]
-SCHEDULED_RECIPIENTS  = ["shirin@ogtal.dk", "edin@ogtal.dk"]
+CSV_FIELDS  = ["timestamp", "run_type", "site", "links_collected", "status", "error"]
+RUN_MARKER  = Path("data/.current_run_links")
 
 
 def _now() -> str:
@@ -31,10 +24,6 @@ def _now() -> str:
 # ---------------------------------------------------------------------------
 
 def create_run_folder() -> Path:
-    """
-    Create a new timestamped folder for this run and register it
-    as active in data/.current_run_links. Returns the Path.
-    """
     ts     = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     folder = Path(f"data/runs_links/{ts}")
     folder.mkdir(parents=True, exist_ok=True)
@@ -45,7 +34,6 @@ def create_run_folder() -> Path:
 
 
 def get_run_folder() -> Path:
-    """Return active run folder, creating a new one if none is registered."""
     if RUN_MARKER.exists():
         folder = Path(RUN_MARKER.read_text(encoding="utf-8").strip())
         if folder.exists():
@@ -62,7 +50,7 @@ class RunStats:
         """run_type: 'test' or 'scheduled'"""
         self.run_type  = run_type
         self.timestamp = _now()
-        self.sites: dict = {}   # site -> {links, status, error}
+        self.sites: dict = {}
         self.global_error: str = ""
 
     def record(self, site: str, links: int, error: str = None):
@@ -73,7 +61,6 @@ class RunStats:
         }
 
     def record_global_error(self, error: str):
-        """Record an error that affects all sites (e.g. API failure)."""
         self.global_error = error
 
     @property
@@ -131,7 +118,6 @@ def print_summary(stats: RunStats):
 # ---------------------------------------------------------------------------
 
 def save_csv(stats: RunStats):
-    """Save one row per site to stats.csv in the active run folder."""
     path = get_run_folder() / "stats_links.csv"
     write_header = not path.exists()
     with open(path, "a", newline="", encoding="utf-8") as f:
@@ -161,54 +147,45 @@ def save_csv(stats: RunStats):
 
 
 # ---------------------------------------------------------------------------
-# Send error email
+# Slack notification
 # ---------------------------------------------------------------------------
 
-def send_error_email(stats: RunStats, recipients: list, email_cfg: dict):
-    """Send an error notification email if any site failed."""
-    if not stats.has_errors:
+def _post_to_slack(text: str):
+    """Send a message to Slack via webhook. Reads URL from SLACK_WEBHOOK_URL env var."""
+    webhook_url = os.getenv("SLACK_WEBHOOK_URL", "")
+    if not webhook_url:
+        print("  [slack] SLACK_WEBHOOK_URL ikke satt i .env — hopper over varsling.")
         return
-
-    smtp_host = os.getenv("SMTP_HOST", email_cfg.get("smtp_host", ""))
-    smtp_port = int(os.getenv("SMTP_PORT", email_cfg.get("smtp_port", 587)))
-    smtp_user = os.getenv("SMTP_USER", email_cfg.get("smtp_user", ""))
-    smtp_pass = os.getenv("SMTP_PASSWORD", email_cfg.get("smtp_password", ""))
-    from_addr = os.getenv("SMTP_FROM", email_cfg.get("smtp_from", smtp_user))
-
-    if not smtp_host or not smtp_user:
-        print("  [e-post] SMTP ikke konfigurert — hopper over varsling.")
-        print("    Sett SMTP_HOST, SMTP_USER og SMTP_PASSWORD i .env eller config.yml")
-        return
-
-    lines = [
-        f"EventRegistry scraper-feil [{stats.run_type}]",
-        f"Tidspunkt: {stats.timestamp}",
-        "",
-    ]
-    if stats.global_error:
-        lines += ["Global feil:", f"  {stats.global_error}"]
-    else:
-        lines += ["Aviser med feil:"]
-        for site in stats.failed_sites:
-            lines.append(f"  {site}: {stats.sites[site]['error']}")
-        lines += [
-            "",
-            f"Totalt hentet: {stats.total_links} lenker",
-            f"Aviser OK: {', '.join(s for s, d in stats.sites.items() if d['status'] == 'ok') or 'ingen'}",
-        ]
-
-    subject_sites = stats.failed_sites or ["global feil"]
-    msg = MIMEText("\n".join(lines), "plain", "utf-8")
-    msg["Subject"] = f"[EventRegistry feil] {', '.join(subject_sites)} — {stats.timestamp}"
-    msg["From"]    = from_addr
-    msg["To"]      = ", ".join(recipients)
-
+    payload = json.dumps({"text": text}).encode("utf-8")
+    req = urllib.request.Request(
+        webhook_url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+    )
     try:
-        with smtplib.SMTP(smtp_host, smtp_port) as server:
-            server.ehlo()
-            server.starttls()
-            server.login(smtp_user, smtp_pass)
-            server.sendmail(from_addr, recipients, msg.as_string())
-        print(f"  [e-post] Varsling sendt til: {', '.join(recipients)}")
+        urllib.request.urlopen(req, timeout=10)
+        print("  [slack] Melding sendt.")
     except Exception as exc:
-        print(f"  [e-post] Kunne ikke sende e-post: {exc}")
+        print(f"  [slack] Kunne ikke sende melding: {exc}")
+
+
+def send_slack_stats(stats: RunStats):
+    """Send statistics to Slack after every run (success or failure)."""
+    if stats.global_error:
+        text = (
+            f":red_circle: *EventRegistry [{stats.run_type.upper()}]* — {stats.timestamp}\n"
+            f"Global feil: `{stats.global_error}`"
+        )
+    else:
+        linjer = "\n".join(
+            f"  {'✅' if d['status'] == 'ok' else '❌'} {site}: {d['links']} lenker"
+            + (f" _(feil: {d['error']})_" if d["status"] == "feil" else "")
+            for site, d in stats.sites.items()
+        )
+        icon = ":red_circle:" if stats.has_errors else ":white_check_mark:"
+        text = (
+            f"{icon} *EventRegistry [{stats.run_type.upper()}]* — {stats.timestamp}\n"
+            f"Totalt: *{stats.total_links} lenker*\n\n"
+            f"{linjer}"
+        )
+    _post_to_slack(text)

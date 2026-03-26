@@ -23,6 +23,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
+from dotenv import load_dotenv
+
+load_dotenv()
 
 from fetch_links import fetch_links, ALL_SITE_NAMES
 from stats_links import (
@@ -30,8 +33,7 @@ from stats_links import (
     create_run_folder,
     print_summary,
     save_csv,
-    send_error_email,
-    TEST_RECIPIENTS,
+    send_slack_notification,
 )
 
 
@@ -65,9 +67,8 @@ def main():
     )
     args = parser.parse_args()
 
-    cfg       = load_config(args.config)
-    api_key   = os.getenv("EVENTREGISTRY_API_KEY", cfg.get("api_key", "4ee3818e-96db-45e4-b50d-5b28680909cf"))
-    email_cfg = cfg.get("email", {})
+    cfg     = load_config(args.config)
+    api_key = os.getenv("EVENTREGISTRY_API_KEY", cfg.get("api_key", "4ee3818e-96db-45e4-b50d-5b28680909cf"))
 
     # Default: yesterday
     if args.date:
@@ -119,7 +120,7 @@ def main():
 
     print_summary(run_stats)
     save_csv(run_stats)
-    send_error_email(run_stats, TEST_RECIPIENTS, email_cfg)
+    send_slack_notification(run_stats)
 
 
 if __name__ == "__main__":

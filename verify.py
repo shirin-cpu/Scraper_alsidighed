@@ -65,7 +65,7 @@ def fetch_article(url: str, session: requests.Session, rate: float = 1.0) -> Bea
     time.sleep(rate)
     resp = session.get(url, timeout=15)
     resp.raise_for_status()
-    return BeautifulSoup(resp.text, "html.parser")
+    return BeautifulSoup(resp.content, "html.parser")
 
 
 def extract_content(soup: BeautifulSoup) -> dict:
@@ -148,8 +148,8 @@ def print_article_check(url: str, content: dict, index: int):
 # Verify one site
 # ---------------------------------------------------------------------------
 
-def verify_site(site: str, rows: list, n: int, rate: float, user_agent: str, timestamp: str) -> list:
-    urls     = rows[:n]
+def verify_site(site: str, rows: list, n: int | None, rate: float, user_agent: str, timestamp: str) -> list:
+    urls     = rows if n is None else rows[:n]
     csv_rows = []
 
     session = requests.Session()
@@ -220,6 +220,41 @@ def save_verify_csv(rows: list):
 
 
 # ---------------------------------------------------------------------------
+# Callable entry point (used by scheduler_links.py)
+# ---------------------------------------------------------------------------
+
+def run_verify(links_csv: Path, n: int | None = None, rate: float = 1.0, user_agent: str = "Academic research bot"):
+    """
+    Verify n URLs per site from links_csv.
+    Saves verify_stats.csv to the active run folder.
+    Called automatically by scheduler_links.py after each cycle.
+    """
+    if not Path(links_csv).exists():
+        print(f"  [verify] Finner ikke {links_csv} — hopper over verifisering.")
+        return
+
+    with open(links_csv, newline="", encoding="utf-8") as f:
+        all_rows = list(csv.DictReader(f))
+
+    by_site: dict = {}
+    for row in all_rows:
+        by_site.setdefault(row["site"], []).append(row)
+
+    timestamp    = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    all_csv_rows = []
+
+    antall = "alle" if n is None else str(n)
+    print(f"\n{'=' * 60}\n  VERIFISERING — {antall} lenker per avis\n{'=' * 60}")
+
+    for site, rows in by_site.items():
+        print(f"\n{'=' * 60}\n  {site.upper()}\n{'=' * 60}")
+        all_csv_rows += verify_site(site, rows, n, rate, user_agent, timestamp)
+
+    print(f"\n  {'─' * 60}")
+    save_verify_csv(all_csv_rows)
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -227,7 +262,7 @@ def main():
     parser = argparse.ArgumentParser(description="Verifiser at innsamlede lenker leder til ekte artikler")
     parser.add_argument("--file",  default="data/test_links.csv", help="CSV-fil med lenker (standard: data/test_links.csv)")
     parser.add_argument("--sites", nargs="+", default=None,       help="Aviser å sjekke (standard: alle)")
-    parser.add_argument("--n",     type=int,  default=3,          help="Lenker å sjekke per avis (standard: 3)")
+    parser.add_argument("--n",     type=int,  default=None,       help="Lenker å sjekke per avis (standard: alle)")
     parser.add_argument("--rate",  type=float,default=1.0,        help="Sekunder mellom requests (standard: 1.0)")
     parser.add_argument("--url",   default=None,                  help="Sjekk én enkelt URL direkte")
     parser.add_argument("--config",default="config.yml")
