@@ -1,0 +1,22 @@
+# requirements.txt — Python dependencies for Scraper_alsidighet
+# Install everything with:  pip install -r requirements.txt
+
+# HTTP requests and HTML parsing
+requests
+beautifulsoup4
+
+# Danish Named Entity Recognition (NER) model
+transformers
+torch
+
+# Data handling and CSV/Excel export
+pandas
+openpyxl
+
+# Configuration file support
+pyyaml
+
+# Headless browser for JavaScript-rendered pages (Berlingske, Politiken)
+playwright
+
+# SQLite is built into Python — no install needed

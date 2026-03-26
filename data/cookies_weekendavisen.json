@@ -1,0 +1,93 @@
+[
+    {
+        "domain": "www.weekendavisen.dk",
+        "expirationDate": 1805204341,
+        "hostOnly": true,
+        "httpOnly": false,
+        "name": "CookieConsent",
+        "path": "/",
+        "sameSite": null,
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "{stamp:%27uan4jf7x6eX4nbWPiBEohRTR9r3wWeiEXYhW4xDYxgwDWmPl+hdQaA==%27%2Cnecessary:true%2Cpreferences:false%2Cstatistics:false%2Cmarketing:false%2Cmethod:%27explicit%27%2Cver:1%2Cutc:1773668341265%2Cregion:%27dk%27}"
+    },
+    {
+        "domain": ".weekendavisen.dk",
+        "expirationDate": 1773670187,
+        "hostOnly": false,
+        "httpOnly": false,
+        "name": "_hjSession_1680963",
+        "path": "/",
+        "sameSite": "no_restriction",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "eyJpZCI6IjVkYzUxNWQ1LWY5ZGYtNDVlMi1hN2YzLTBlZThjMTAxNTQxZSIsImMiOjE3NzM2NjgzNTczNzYsInMiOjAsInIiOjAsInNiIjowLCJzciI6MCwic2UiOjAsImZzIjoxLCJzcCI6MH0="
+    },
+    {
+        "domain": ".weekendavisen.dk",
+        "expirationDate": 1789220344,
+        "hostOnly": false,
+        "httpOnly": false,
+        "name": "__eoi",
+        "path": "/",
+        "sameSite": "no_restriction",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "ID=3c19a46d051e95e1:T=1773668344:RT=1773668344:S=AA-AfjbzroEEyIVLAGZO-tNvx0ty"
+    },
+    {
+        "domain": ".weekendavisen.dk",
+        "expirationDate": 1805204357,
+        "hostOnly": false,
+        "httpOnly": false,
+        "name": "_hjSessionUser_1680963",
+        "path": "/",
+        "sameSite": "no_restriction",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "eyJpZCI6ImQ0ZDdkNWI0LWYwMWQtNTcwYi1iNTQ3LTkzN2I0MDIyNTE4NSIsImNyZWF0ZWQiOjE3NzM2NjgzNTczNzYsImV4aXN0aW5nIjpmYWxzZX0="
+    },
+    {
+        "domain": ".weekendavisen.dk",
+        "expirationDate": 1807792792,
+        "hostOnly": false,
+        "httpOnly": false,
+        "name": "_pprv",
+        "path": "/",
+        "sameSite": "lax",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "eyJjb25zZW50Ijp7IjEiOnsibW9kZSI6Im9wdC1vdXQifSwiMiI6eyJtb2RlIjoiY3VzdG9tIn0sIjQiOnsibW9kZSI6Im9wdC1vdXQifSwiNyI6eyJtb2RlIjoiY3VzdG9tIn19LCJwdXJwb3NlcyI6eyIxIjoiQUQiLCIyIjoiQ1AiLCI0IjoiUFIiLCI3IjoiREwifX0%3D"
+    },
+    {
+        "domain": ".weekendavisen.dk",
+        "expirationDate": 1773670213.925,
+        "hostOnly": false,
+        "httpOnly": false,
+        "name": "amedia:visitid",
+        "path": "/",
+        "sameSite": "lax",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "f730e01d-e750-43e9-9359-5a8b15cd1faf|1773668413925"
+    },
+    {
+        "domain": ".weekendavisen.dk",
+        "expirationDate": 1808228408.21158,
+        "hostOnly": false,
+        "httpOnly": true,
+        "name": "refresh_token",
+        "path": "/",
+        "sameSite": "strict",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6IjM1MmYwNmQ1NWViN2E5ZTZhOTY3NjYxMzNjMDY1MzAzNjc1NTNhNWYifQ.eyJzdWIiOiI2YTE0NDgwMTIyY2Y0YmQwOWVjMTcxNjliNDZkZTQ5ZCIsImN0eCI6InVzZXIiLCJleHAiOjE4MDgyMjg0MDgsImlhdCI6MTc3MzY2ODQwOH0.KVXGjqwNta1aS64fg8zS_qsvDgZ8eMiwt7jtvq57R1caEzA7vnE6cPUYkGsrvlRnPWlLAXYSFoeTrm5IuLh0gy48oywoCLTQVhEWMmye6H_aygly4_SEIXiVOD6qA12oejq0Ldz2ZI89jhwIeUNCRG0Lo8yagVUX5rLd0dKE5I-iByf8xTJ4figafhIX0pgHXKOMYZMRdcdYmlnPYC6AtdtyJItDkzit_nX2r9JoRoRJS9_uhUFUyeGKPzRqAvMcYuhUWJV3PNri5wf0H-pi8e06U-D0KtoTY20YnfJ6oZAMQuL5c2MCNloXcsbJs07Ty0D-mjcCrX-e7WGLYcLo4w"
+    }
+]

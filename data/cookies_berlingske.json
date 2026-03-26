@@ -1,0 +1,128 @@
+[
+    {
+        "domain": ".berlingske.dk",
+        "expirationDate": 1807359491,
+        "hostOnly": false,
+        "httpOnly": false,
+        "name": "_pprv",
+        "path": "/",
+        "sameSite": "lax",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "eyJjb25zZW50Ijp7IjEiOnsibW9kZSI6Im9wdC1vdXQifSwiMiI6eyJtb2RlIjoiY3VzdG9tIn0sIjQiOnsibW9kZSI6Im9wdC1vdXQifSwiNyI6eyJtb2RlIjoiY3VzdG9tIn19LCJwdXJwb3NlcyI6eyIxIjoiQUQiLCIyIjoiQ1AiLCI0IjoiUFIiLCI3IjoiREwifX0%3D"
+    },
+    {
+        "domain": ".berlingske.dk",
+        "expirationDate": 1807795091.506033,
+        "hostOnly": false,
+        "httpOnly": true,
+        "name": "refresh_token",
+        "path": "/",
+        "sameSite": "strict",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6IjM1MmYwNmQ1NWViN2E5ZTZhOTY3NjYxMzNjMDY1MzAzNjc1NTNhNWYifQ.eyJzdWIiOiI2YTE0NDgwMTIyY2Y0YmQwOWVjMTcxNjliNDZkZTQ5ZCIsImN0eCI6InVzZXIiLCJleHAiOjE4MDc3OTUwOTEsImlhdCI6MTc3MzIzNTA5MX0.P6BBrS6h_FP088br1CjKLTpDYbdud7su7uMdzZnQ_X9Ox18UD_oiRk87dMrYXtCNoJx8sZa_myVFtOi0vLBiCmaoSpIp1dXz0Q5dlL_y9vXDTUEBFKdi06tUBAy0Ox34jyXL2YuWuPwXSL8mskoEI7lqdywyCsucgepuk6fPjaW4tJcg2LrupRmAkGGwMazTg5J2kBSYHZVibXZs849rVVlek7heXCmxtNxiDLrek-45A5tuc6l9wVXyOxjUyiIRp4-D02OV4urVqBf5WEQokafXyOOiqB7Q-R2WBLeD5TSinzdVYx5l-0LtZMD-RUhnFI_VDrdYrVFhXDgk67rSyQ"
+    },
+    {
+        "domain": ".berlingske.dk",
+        "expirationDate": 1786787510,
+        "hostOnly": false,
+        "httpOnly": false,
+        "name": "__eoi",
+        "path": "/",
+        "sameSite": "no_restriction",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "ID=4e96dc16a049685c:T=1771235510:RT=1773235086:S=AA-AfjZoFI1OG-xxWanXYS0QM_wR"
+    },
+    {
+        "domain": ".berlingske.dk",
+        "expirationDate": 1807785014.174383,
+        "hostOnly": false,
+        "httpOnly": false,
+        "name": "__tac",
+        "path": "/",
+        "sameSite": "lax",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "%7Bjax%7DskpkgRRCAhBK8f08HjWnUzqZMJyejf7zNDVoS3SMy53KGveuUs9AngOetJ4QdCiFVJD6HIrsamI24xhACj089SbwdLOJHBluxOHa2A-uJRjUf8XWmEXcGz73qNwhI1jLM5F5hA2HigpfhJX92WgnmdZCv0WHkkobVlsa6YPaDTY"
+    },
+    {
+        "domain": ".berlingske.dk",
+        "expirationDate": 1807785014.174449,
+        "hostOnly": false,
+        "httpOnly": false,
+        "name": "__tae",
+        "path": "/",
+        "sameSite": "lax",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "1773225014172"
+    },
+    {
+        "domain": ".berlingske.dk",
+        "expirationDate": 1781007491,
+        "hostOnly": false,
+        "httpOnly": false,
+        "name": "_pcfe",
+        "path": "/",
+        "sameSite": "lax",
+        "secure": false,
+        "session": false,
+        "storeId": null,
+        "value": "%7Bkjfx%7D%7B1r%7D%7Bbk5lo9%7DN4Ig9gziBcIBYBsCcSCeIA0ICmNQFoBrQgEwGYBXJPEAFzBoEYYRmsAmFgBhAF9%2BsANxbNeQA"
+    },
+    {
+        "domain": ".berlingske.dk",
+        "expirationDate": 1773236967.154,
+        "hostOnly": false,
+        "httpOnly": false,
+        "name": "amedia:visitid",
+        "path": "/",
+        "sameSite": "lax",
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "d3fb91b0-4431-40d5-afe5-4f5adfec9264|1773235167154"
+    },
+    {
+        "domain": "www.berlingske.dk",
+        "expirationDate": 1802771509,
+        "hostOnly": true,
+        "httpOnly": false,
+        "name": "CookieConsent",
+        "path": "/",
+        "sameSite": null,
+        "secure": true,
+        "session": false,
+        "storeId": null,
+        "value": "{stamp:%272J0lUWBc23qIn6ZThYb4JSCBH97e9LuMCbe/fdfM0Hy3usR56cVYzA==%27%2Cnecessary:true%2Cpreferences:false%2Cstatistics:false%2Cmarketing:false%2Cmethod:%27explicit%27%2Cver:1%2Cutc:1771235509556%2Cregion:%27dk%27}"
+    },
+    {
+        "domain": "www.berlingske.dk",
+        "hostOnly": true,
+        "httpOnly": false,
+        "name": "LANG",
+        "path": "/",
+        "sameSite": "lax",
+        "secure": false,
+        "session": true,
+        "storeId": null,
+        "value": "en_US"
+    },
+    {
+        "name": "sessionId",
+        "value": "ec208d3d24e7c77a79c7ab03924ad175",
+        "domain": "www.berlingske.dk"
+    },
+    {
+        "name": "usi",
+        "value": "b7462!adnfp15d36c352f213b44NxNx38c6e!adnfp92e4ae07527b9a0d",
+        "domain": "www.berlingske.dk"
+    }
+]

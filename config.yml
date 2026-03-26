@@ -1,0 +1,36 @@
+site: "dr.dk"
+
+# --- HTTP / crawling ---
+rate_limit_seconds: 1.0        # pause between requests
+max_retries: 3
+backoff_factor: 2.0            # exponential backoff multiplier
+user_agent: "Academic research bot - representativity study (contact: shirin@ogtal.dk)"
+
+# --- Paths ---
+urls_file:    "data/urls.txt"
+raw_html_dir: "data/raw_html"
+parsed_dir:   "data/parsed"
+exports_dir:  "data/exports"
+
+# --- DR section RSS feeds (used by collect_urls) ---
+rss_feeds:
+  - "https://www.dr.dk/nyheder/service/feeds/allenyheder"
+  - "https://www.dr.dk/nyheder/service/feeds/indland"
+  - "https://www.dr.dk/nyheder/service/feeds/udland"
+  - "https://www.dr.dk/nyheder/service/feeds/politik"
+
+# --- Source extraction ---
+# Minimum NER confidence for a person span to be considered
+ner_min_score: 0.7
+
+# Confidence below which a row goes into the review queue
+review_threshold: 0.7
+
+# --- Gender / ethnicity ---
+# Default is always "ukendt".
+# Gender is only filled in if pronouns are found in the article text near the name.
+# This is flagged as a heuristic (confidence below review_threshold → goes to review queue).
+pronoun_gender_confidence: 0.65
+
+# --- Export ---
+export_sqlite: true
