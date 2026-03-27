@@ -11,7 +11,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-CSV_FIELDS  = ["timestamp", "run_type", "site", "links_collected", "status", "error"]
+CSV_FIELDS  = ["timestamp", "run_type", "site", "links_collected", "links_skipped", "status", "error"]
 RUN_MARKER  = Path("data/.current_run_links")
 
 
@@ -53,11 +53,12 @@ class RunStats:
         self.sites: dict = {}
         self.global_error: str = ""
 
-    def record(self, site: str, links: int, error: str = None):
+    def record(self, site: str, links: int, skipped: int = 0, error: str = None):
         self.sites[site] = {
-            "links":  links,
-            "status": "feil" if error else "ok",
-            "error":  error or "",
+            "links":   links,
+            "skipped": skipped,
+            "status":  "feil" if error else "ok",
+            "error":   error or "",
         }
 
     def record_global_error(self, error: str):
@@ -72,6 +73,10 @@ class RunStats:
     @property
     def total_links(self) -> int:
         return sum(d["links"] for d in self.sites.values())
+
+    @property
+    def total_skipped(self) -> int:
+        return sum(d["skipped"] for d in self.sites.values())
 
     @property
     def failed_sites(self) -> list:
@@ -106,6 +111,8 @@ def print_summary(stats: RunStats):
 
     print(f"  {'-'*28} {'-'*8}")
     print(f"  {'TOTALT':<28} {stats.total_links:>8}")
+    if stats.total_skipped:
+        print(f"  {'Hoppet over (duplikat)':<28} {stats.total_skipped:>8}")
 
     if stats.has_errors:
         print(f"\n  Aviser med feil: {', '.join(stats.failed_sites)}")
@@ -140,6 +147,7 @@ def save_csv(stats: RunStats):
                     "run_type":        stats.run_type,
                     "site":            site,
                     "links_collected": data["links"],
+                    "links_skipped":   data["skipped"],
                     "status":          data["status"],
                     "error":           data["error"],
                 })
@@ -182,10 +190,11 @@ def send_slack_stats(stats: RunStats):
             + (f" _(feil: {d['error']})_" if d["status"] == "feil" else "")
             for site, d in stats.sites.items()
         )
-        icon = ":red_circle:" if stats.has_errors else ":white_check_mark:"
+        icon    = ":red_circle:" if stats.has_errors else ":white_check_mark:"
+        skipped = f" _(+ {stats.total_skipped} duplikater hoppet over)_" if stats.total_skipped else ""
         text = (
             f"{icon} *EventRegistry [{stats.run_type.upper()}]* — {stats.timestamp}\n"
-            f"Totalt: *{stats.total_links} lenker*\n\n"
+            f"Totalt: *{stats.total_links} lenker*{skipped}\n\n"
             f"{linjer}"
         )
     _post_to_slack(text)

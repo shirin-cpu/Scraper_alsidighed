@@ -1,0 +1,10 @@
+timestamp,run_type,site,links_collected,status,error
+2026-03-26 10:26:00 UTC,test,dr,68,ok,
+2026-03-26 10:26:00 UTC,test,tv2,50,ok,
+2026-03-26 10:26:00 UTC,test,berlingske,160,ok,
+2026-03-26 10:26:00 UTC,test,jp,28,ok,
+2026-03-26 10:26:00 UTC,test,politiken,91,ok,
+2026-03-26 10:26:00 UTC,test,ekstrabladet,109,ok,
+2026-03-26 10:26:00 UTC,test,bt,238,ok,
+2026-03-26 10:26:00 UTC,test,information,26,ok,
+2026-03-26 10:26:00 UTC,test,kristeligt-dagblad,101,ok,

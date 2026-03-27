@@ -31,11 +31,12 @@ from stats_links import get_run_folder
 CSV_FIELDS = ["timestamp", "site", "url", "title", "har_ingress", "har_innhold", "tekst_lengde", "full_text", "betalingsmur", "status", "feil"]
 
 COOKIE_FILES = {
-    "politiken":          "data/cookies_politiken.json",
-    "berlingske":         "data/cookies_berlingske.json",
-    "information":        "data/cookies_information.json",
-    "jp":                 "data/cookies_jp.json",
-    "weekendavisen":      "data/cookies_weekendavisen.json",
+    "politiken":           "data/cookies_politiken.json",
+    "berlingske":          "data/cookies_berlingske.json",
+    "information":         "data/cookies_information.json",
+    "jp":                  "data/cookies_jp.json",
+    "bt":                  "data/cookies_bt.json",
+    "kristeligt-dagblad":  "data/cookies_kristeligt-dagblad.json",
 }
 
 NEEDS_PLAYWRIGHT = {"politiken", "berlingske", "weekendavisen"}

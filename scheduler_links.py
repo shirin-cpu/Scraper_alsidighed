@@ -49,6 +49,20 @@ BACKUP_DIR_OVERSIGT   = Path("/Users/shirinbagheri/Library/CloudStorage/OneDrive
 BACKUP_DIR_FULDTEKST  = Path("/Users/shirinbagheri/Library/CloudStorage/OneDrive-ANTAL/ogtal-project - Dokumenter/1. Projects/Slots- og Kulturstyrelsen/Alsidighed i medierne/Data/Rådata/02_artikel_fuldtekst")
 
 LINKS_CSV_FIELDS = ["url", "site", "title", "published_at", "lang", "collected_at"]
+SEEN_URLS_FILE   = Path("data/seen_urls.txt")
+
+
+def _load_seen_urls() -> set:
+    if not SEEN_URLS_FILE.exists():
+        return set()
+    return set(SEEN_URLS_FILE.read_text(encoding="utf-8").splitlines())
+
+
+def _save_seen_urls(new_urls: list):
+    SEEN_URLS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(SEEN_URLS_FILE, "a", encoding="utf-8") as f:
+        for url in new_urls:
+            f.write(url + "\n")
 
 
 def _copy_file_to(src: Path, dest_dir: Path):
@@ -117,27 +131,45 @@ def run_cycle(cfg: dict, active_sites: list, fetch_date: str = None, run_type: s
 
     if not run_stats.global_error:
         for site in active_sites:
-            count = per_site_counts.get(site, 0)
-            error = None if count > 0 else "0 lenker hentet"
-            run_stats.record(site, count, error)
+            count   = per_site_counts.get(site, 0)
+            skipped = skipped_per_site.get(site, 0)
+            new_count = sum(1 for r in new_records if r["site"] == site)
+            error   = None if count > 0 else "0 lenker hentet"
+            run_stats.record(site, new_count, skipped=skipped, error=error)
+
+    # Deduplicate against previously seen URLs
+    seen_urls = _load_seen_urls()
+    new_records = [r for r in records if r["url"] not in seen_urls]
+    skipped_total = len(records) - len(new_records)
+    if skipped_total:
+        log(f"  {skipped_total} lenker allerede sett — hoppes over.")
+
+    # Count skipped per site
+    skipped_per_site: dict = {}
+    for r in records:
+        if r["url"] in seen_urls:
+            skipped_per_site[r["site"]] = skipped_per_site.get(r["site"], 0) + 1
 
     # Save links to run folder as both JSONL and CSV
     run_folder = get_run_folder()
-    if records:
+    if new_records:
         # JSONL
         links_jsonl_path = run_folder / "links.jsonl"
         with open(links_jsonl_path, "w", encoding="utf-8") as f:
-            for r in records:
+            for r in new_records:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
         # CSV
         links_csv_path = run_folder / "links.csv"
         with open(links_csv_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=LINKS_CSV_FIELDS)
             writer.writeheader()
-            writer.writerows(records)
-        log(f"  {len(records)} lenker skrevet til {run_folder}/")
+            writer.writerows(new_records)
+        _save_seen_urls([r["url"] for r in new_records])
+        log(f"  {len(new_records)} nye lenker skrevet til {run_folder}/")
+    else:
+        log("  Ingen nye lenker å lagre.")
 
-    log(f"=== Syklus ferdig — {len(records)} lenker i {run_folder}/ ===")
+    log(f"=== Syklus ferdig — {len(new_records)} nye lenker i {run_folder}/ ===")
 
     print_summary(run_stats)
     save_csv(run_stats)
