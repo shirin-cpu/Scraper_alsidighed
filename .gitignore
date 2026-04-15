@@ -1,6 +1,11 @@
 __pycache__/
 *.pyc
 .venv/
-.DS_Store
+**/.DS_Store
 .env
 data/cookies_*.json
+data/.current_run_links
+data/runs_links/
+data/raw_html/
+data/test_article_results.csv
+data/merged_urls*.csv
