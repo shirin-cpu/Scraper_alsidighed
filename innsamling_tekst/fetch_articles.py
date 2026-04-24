@@ -111,10 +111,14 @@ def fetch_articles(links_csv: Path, out_path: Path, sites: list = None,
                 status = "ok"
                 try:
                     if site in NEEDS_PLAYWRIGHT:
-                        soup = fetch_article_playwright(url, site, rate=rate)
+                        soup, is_paywalled = fetch_article_playwright(url, site, rate=rate,
+                                                                      check_paywall=True)
                     else:
                         soup = fetch_article(url, session, rate=rate)
+                        is_paywalled = None
                     content = extract_content(soup)
+                    if is_paywalled is not None:
+                        content["paywall"] = is_paywalled
                 except Exception as exc:
                     feil   = str(exc)
                     status = "feil"
