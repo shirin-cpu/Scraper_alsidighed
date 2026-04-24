@@ -16,7 +16,8 @@ openpyxl
 # Configuration file support
 pyyaml
 
-# Headless browser for JavaScript-rendered pages (Berlingske, Politiken)
+# Headless browser for JavaScript-rendered pages (Berlingske, Politiken, JP)
 playwright
+playwright-stealth
 
 # SQLite is built into Python — no install needed
