@@ -14,6 +14,7 @@ Bruk:
 import argparse
 import csv
 import json
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -56,12 +57,37 @@ NEEDS_PLAYWRIGHT = {"berlingske", "bt", "politiken", "jyllands-posten", "ekstrab
 LIVE_FALLBACK_SITES = {"jyllands-posten", "ekstrabladet"}
 FALLBACK_SEARCH_SIZE = 150  # max ARTICLE URLs to scan per fallback site
 
+_BLOCK_DOMAINS = {
+    "googletagmanager.com", "google-analytics.com", "doubleclick.net",
+    "cdn.cxense.com", "cdn.piano.io", "adnami.io", "functions.adnami.io",
+    "adnuntius.com", "relevant-digital.com", "seenthis.se",
+    "consentcdn.cookiebot.com", "consent.cookiebot.com",
+    "gemius.pl", "ebxcdn.com", "contimo.app", "prebid",
+}
+
+def _block_resources(route, request):
+    if any(d in request.url for d in _BLOCK_DOMAINS):
+        route.abort()
+        return
+    route.continue_()
+
 # CSS selectors tried in order to find individual update containers.
 # Site-specific selectors first, then generic fallbacks.
+# IMPORTANT: per-post containers must come before list wrappers — if the outer
+# <ul> is matched first it creates ONE update with all text combined.
 LIVE_UPDATE_SELECTORS = [
-    # Berlingske (CSS module names, matched by prefix)
-    '[class*="LiveBlog_list"]',           # <ul> wrapping all updates
+    # Berlingske — individual post wrapper (contains both author and content siblings)
+    '[class*="LiveBlogPost_"]',
+    # Berlingske — content container (tried if LiveBlogPost_ doesn't match)
     '[class*="LiveBlogArticleContent_contentContainer"]',
+    # Berlingske — outer list wrapper (last resort — yields one blob per live blog)
+    '[class*="LiveBlog_list"]',
+    # TV2 — individual live post containers (tc_ = TV2 component prefix)
+    # tc_byline__author__name is inside each tc_post article (no href on byline link)
+    'article[class*="tc_post"]',
+    # DR — individual articles on /nyheder/seneste/ pages (not structured as live blogs)
+    # each has its own dre-byline__contribution-name author element
+    '.hydra-latest-news-page-short-news-article',
     # Politiken (Tailwind utility classes — no "live" in class names)
     '[class*="m-0-first-direct-p-child"] article',
     # Generic
@@ -101,8 +127,8 @@ def load_cookies(site: str) -> dict:
         return {}
 
 
-def fetch_page_playwright(url: str, site: str, rate: float = 1.5) -> BeautifulSoup:
-    """Fetch a JS-rendered live blog page using a headless browser."""
+def _pw_create_context(site: str):
+    """Start Playwright og opprett én nettleser+kontekst per avis."""
     from playwright.sync_api import sync_playwright
     try:
         from playwright_stealth import Stealth
@@ -110,48 +136,61 @@ def fetch_page_playwright(url: str, site: str, rate: float = 1.5) -> BeautifulSo
     except ImportError:
         stealth = None
 
-    time.sleep(rate)
+    pw      = sync_playwright().start()
+    browser = pw.chromium.launch(
+        headless=True,
+        args=["--disable-blink-features=AutomationControlled", "--disable-infobars"],
+    )
+    ctx_kwargs = dict(
+        user_agent=_UA,
+        locale="da-DK",
+        timezone_id="Europe/Copenhagen",
+        viewport={"width": 1920, "height": 1080},
+    )
     session_path = Path(f"data/session_{site}.json")
     cookie_path  = Path(COOKIE_FILES.get(site, ""))
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--disable-blink-features=AutomationControlled", "--disable-infobars"],
-        )
-        ctx_kwargs = dict(
-            user_agent=_UA,
-            locale="da-DK",
-            timezone_id="Europe/Copenhagen",
-            viewport={"width": 1920, "height": 1080},
-        )
-        if session_path.exists():
-            context = browser.new_context(storage_state=str(session_path), **ctx_kwargs)
-        else:
-            context = browser.new_context(**ctx_kwargs)
-            if cookie_path.exists():
-                try:
-                    raw = json.loads(cookie_path.read_text(encoding="utf-8"))
-                    valid = {"Strict", "Lax", "None"}
-                    for c in raw:
-                        if c.get("sameSite") not in valid:
-                            c["sameSite"] = "None"
-                        if not c.get("domain", "").startswith("."):
-                            c["domain"] = "." + c.get("domain", "")
-                    context.add_cookies(raw)
-                except Exception:
-                    pass
+    if session_path.exists():
+        context = browser.new_context(storage_state=str(session_path), **ctx_kwargs)
+    else:
+        context = browser.new_context(**ctx_kwargs)
+        if cookie_path.exists():
+            try:
+                raw = json.loads(cookie_path.read_text(encoding="utf-8"))
+                valid = {"Strict", "Lax", "None"}
+                for c in raw:
+                    if c.get("sameSite") not in valid:
+                        c["sameSite"] = "None"
+                    if not c.get("domain", "").startswith("."):
+                        c["domain"] = "." + c.get("domain", "")
+                context.add_cookies(raw)
+            except Exception:
+                pass
 
-        page = context.new_page()
+    return pw, browser, context, stealth
+
+
+def _pw_fetch_page(url: str, context, stealth, rate: float = 1.5) -> BeautifulSoup:
+    """Hent én URL med en eksisterende Playwright-kontekst."""
+    time.sleep(rate)
+    page = context.new_page()
+    html = ""
+    try:
         if stealth:
             stealth.apply_stealth_sync(page)
+        page.route("**/*", _block_resources)
         try:
-            page.goto(url, wait_until="networkidle", timeout=30000)
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        except Exception:
+            pass
+        _live_selector = ",".join(LIVE_UPDATE_SELECTORS[:6])
+        try:
+            page.wait_for_selector(_live_selector, timeout=10000)
         except Exception:
             pass
         html = page.content()
-        browser.close()
-
+    finally:
+        page.close()
     return BeautifulSoup(html, "html.parser")
 
 
@@ -226,6 +265,10 @@ def _is_paywalled(soup: BeautifulSoup) -> bool:
             or soup.select_one('[class*="premium--faded"]')
             or soup.select_one('[class*="paywall"]')):
         return True
+    # Piano JS-variabel: window.__pianoContentData = {"premium":true, ...}
+    piano_script = soup.find("script", string=re.compile(r'__pianoContentData'))
+    if piano_script and re.search(r'"premium"\s*:\s*true', piano_script.string or ""):
+        return True
     # Text signals as last resort
     page_text = soup.get_text().lower()
     return any(s in page_text for s in [
@@ -243,17 +286,40 @@ def _extract_update_timestamp(container: BeautifulSoup) -> str:
 
 
 def _extract_update_author(container: BeautifulSoup) -> str:
-    """Try to find the author of a single live update within its container."""
-    for href_part in ["/journalist/", "/forfatter/", "/author/", "/skribent/", "/person/"]:
-        tag = container.find("a", href=lambda h: h and href_part in h)
-        if tag:
-            return tag.get_text().strip().split("\n")[0].strip()
-    tag = container.select_one(
-        '[rel="author"], [class*="byline__name"], [class*="byline__author"], '
-        '[class*="author-name"], [class*="article__author"], [class*="byline"]'
-    )
-    if tag:
-        return tag.get_text().strip().split("\n")[0].strip()
+    """Try to find the author within the container, then its parent.
+    Selectors are tried one by one in priority order — select_one with a
+    comma-separated list returns by document order, not selector priority."""
+    _HREF_PARTS = ["/journalist/", "/forfatter/", "/author/", "/skribent/", "/person/"]
+    _SELECTORS = [
+        '[class*="PostAuthor_name"]',
+        '[rel="author"]',
+        '[itemprop="author"]',
+        '[class*="dre-byline__contribution-name"]',
+        '[class*="byline__name"]',
+        '[class*="byline__author"]',
+        '[class*="tc_byline__author__name"]',
+        '[class*="author-name"]',
+        '[class*="article__author"]',
+        '[class*="byline"]',
+    ]
+    parent = getattr(container, "parent", None)
+    search_els = [container]
+    if parent and getattr(parent, "name", None) not in (None, "html", "body", "[document]"):
+        search_els.append(parent)
+
+    for el in search_els:
+        for href_part in _HREF_PARTS:
+            tag = el.find("a", href=lambda h: h and href_part in h)
+            if tag:
+                return tag.get_text().strip().split("\n")[0].strip()
+        for sel in _SELECTORS:
+            tag = el.select_one(sel)
+            if tag:
+                text = tag.get_text().strip().split("\n")[0].strip()
+                # Strip Danish/English "by" prefix (e.g. "Af Line Gjerlev")
+                text = re.sub(r"^Af\s+", "", text).strip()
+                if text:
+                    return text
     return ""
 
 
@@ -299,29 +365,30 @@ def parse_live(soup: BeautifulSoup) -> tuple:
 
     if not updates:
         # Fallback: treat as regular article — one "update" = full body.
-        # Only used when is_live_blog is already confirmed (avoids storing
-        # plain articles when scanning fallback ARTICLE rows).
-        if is_live_blog:
-            for sel in BODY_SELECTORS:
-                container = soup.select_one(sel)
-                if container:
-                    paras = [
-                        p.get_text().strip()
-                        for p in container.find_all("p")
-                        if len(p.get_text().split()) > 1
-                    ]
-                    if paras:
-                        updates.append({"text": "\n\n".join(paras), "timestamp": ""})
-                        break
+        # Used for LIVE-tagged URLs that aren't structured liveblogs (e.g. DR /nyheder/seneste/).
+        # Fallback ARTICLE rows (jp, ekstrabladet) are filtered in the fetch loop before reaching here.
+        for sel in BODY_SELECTORS:
+            container = soup.select_one(sel)
+            if container:
+                paras = [
+                    p.get_text().strip()
+                    for p in container.find_all("p")
+                    if len(p.get_text().split()) > 1
+                ]
+                if paras:
+                    updates.append({"text": "\n\n".join(paras), "timestamp": ""})
+                    break
 
     return metadata, updates, is_live_blog
 
 
-def fetch_live_articles(links_csv: Path, out_path: Path, sites: list = None,
+def fetch_live_articles(links_csv: Path, folder: Path, sites: list = None,
                         rate: float = 1.5, limit: int = None):
     if not links_csv.exists():
         print(f"Finner ikke {links_csv}")
         return
+
+    folder.mkdir(parents=True, exist_ok=True)
 
     with open(links_csv, newline="", encoding="utf-8") as f:
         all_csv_rows = list(csv.DictReader(f))
@@ -381,110 +448,142 @@ def fetch_live_articles(links_csv: Path, out_path: Path, sites: list = None,
     # Apply limit per site — for fallback sites, limit counts only confirmed live blogs
     # (non-live pages are skipped during fetch and don't count toward the limit).
     if limit:
-        # For non-fallback sites, pre-slice the list now to avoid fetching more than needed.
-        # For fallback sites, we enforce the limit during the fetch loop below.
         by_site: dict = {}
         for r in rows:
             by_site.setdefault(r.get("site", ""), []).append(r)
         rows = []
         for site, site_rows in by_site.items():
             if site in LIVE_FALLBACK_SITES:
-                rows.extend(site_rows)          # full fallback pool — limit enforced below
+                rows.extend(site_rows)
             else:
                 rows.extend(site_rows[:limit])
+
+    # Grupper rader per avis
+    by_site: dict = {}
+    for r in rows:
+        by_site.setdefault(r.get("site", ""), []).append(r)
 
     sites_str = f" (aviser: {', '.join(sites)})" if sites else ""
     fallback_note = f" (inkl. fallback-søk for {', '.join(LIVE_FALLBACK_SITES & set(active_sites))})" if fallback_urls else ""
     print(f"\n  {len(rows)} lenker å prosessere{sites_str}{fallback_note}")
 
-    # Last allerede hentede URLs
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    already_done = set()
-    if out_path.exists():
-        with open(out_path, newline="", encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                if row.get("url"):
-                    already_done.add(row["url"])
+    timestamp      = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    total_updates  = 0
 
-    write_header = not out_path.exists()
-    timestamp    = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    for site, site_rows in sorted(by_site.items()):
+        out_path = folder / f"{site}_live.csv"
 
-    total_updates = 0
-    # Track confirmed live blogs found per site (used to enforce limit on fallback sites)
-    live_found_per_site: dict = {}
+        # Last allerede hentede URLs for denne avisen
+        already_done: set = set()
+        if out_path.exists():
+            with open(out_path, newline="", encoding="utf-8") as f:
+                for row in csv.DictReader(f):
+                    if row.get("url"):
+                        already_done.add(row["url"])
 
-    with open(out_path, "a", newline="", encoding="utf-8") as out_f:
-        writer = csv.DictWriter(out_f, fieldnames=CSV_FIELDS)
-        if write_header:
-            writer.writeheader()
+        write_header = not out_path.exists()
+        live_found   = 0
+        site_updates = 0
+        start_time   = time.monotonic()
+        done_count   = 0
 
-        for i, row in enumerate(rows, 1):
-            url         = row.get("url", "")
-            site        = row.get("site", "")
-            is_fallback = url in fallback_urls
+        print(f"\n  === {site} ({len(site_rows)} lenker) ===")
 
-            # Stop scanning fallback URLs for this site once limit is reached
-            if is_fallback and limit and live_found_per_site.get(site, 0) >= limit:
-                continue
+        # Opprett nettleser én gang per avis (kun for Playwright-siter)
+        pw_obj = pw_browser = pw_context = pw_stealth = None
+        if site in NEEDS_PLAYWRIGHT:
+            pw_obj, pw_browser, pw_context, pw_stealth = _pw_create_context(site)
 
-            if url in already_done:
-                print(f"  [{i}/{len(rows)}] (allerede hentet) {url[:80]}")
-                continue
+        # requests-sesjon gjenbrukes for ikke-Playwright-siter
+        req_session = None
+        if site not in NEEDS_PLAYWRIGHT:
+            req_session = requests.Session()
+            req_session.headers["User-Agent"] = USER_AGENT
+            cookies = load_cookies(site)
+            if cookies:
+                req_session.cookies.update(cookies)
 
-            tag = "[fallback]" if is_fallback else ""
-            print(f"  [{i}/{len(rows)}] {site}{tag} — {url[:80]}")
-            try:
-                if site in NEEDS_PLAYWRIGHT:
-                    soup = fetch_page_playwright(url, site, rate=rate)
-                else:
-                    session = requests.Session()
-                    session.headers["User-Agent"] = USER_AGENT
-                    cookies = load_cookies(site)
-                    if cookies:
-                        session.cookies.update(cookies)
-                    time.sleep(rate)
-                    resp = session.get(url, timeout=20)
-                    resp.raise_for_status()
-                    soup = BeautifulSoup(resp.content, "html.parser")
+        try:
+            with open(out_path, "a", newline="", encoding="utf-8") as out_f:
+                writer = csv.DictWriter(out_f, fieldnames=CSV_FIELDS)
+                if write_header:
+                    writer.writeheader()
 
-                metadata, updates, is_live_blog = parse_live(soup)
+                for i, row in enumerate(site_rows, 1):
+                    url         = row.get("url", "").strip()
+                    is_fallback = url in fallback_urls
 
-                # For fallback rows: skip pages that aren't confirmed live blogs
-                if is_fallback and not is_live_blog:
-                    print(f"    → Ikke LiveBlogPosting, hopper over")
-                    continue
+                    if is_fallback and limit and live_found >= limit:
+                        continue
 
-                if not updates:
-                    print(f"    → Ingen oppdateringer funnet")
-                    continue
+                    if url in already_done:
+                        print(f"  [{i}/{len(site_rows)}] (allerede hentet) {url[:80]}")
+                        continue
 
-                paywall = _is_paywalled(soup)
+                    tag       = "[fallback]" if is_fallback else ""
+                    elapsed   = time.monotonic() - start_time
+                    per_url   = elapsed / done_count if done_count else 0
+                    remaining = per_url * (len(site_rows) - i) if done_count > 1 else 0
+                    h, m      = int(remaining // 3600), int((remaining % 3600) // 60)
+                    eta_str   = f"{h}t {m}m" if done_count > 1 and h else (f"{m}m" if done_count > 1 else "?")
+                    print(f"  [{i}/{len(site_rows)}] {site}{tag} | gått: {int(elapsed//60)}m | gjenstår ca: {eta_str} — {url[:60]}")
+                    try:
+                        if site in NEEDS_PLAYWRIGHT:
+                            soup = _pw_fetch_page(url, pw_context, pw_stealth, rate=rate)
+                        else:
+                            time.sleep(rate)
+                            resp = req_session.get(url, timeout=20)
+                            resp.raise_for_status()
+                            soup = BeautifulSoup(resp.content, "html.parser")
 
-                for idx, update in enumerate(updates, 1):
-                    # Per-update author takes precedence over article-level author
-                    update_author = update.get("author") or metadata.get("author", "") or "n/a"
-                    writer.writerow({
-                        "site":              site,
-                        "url":               url,
-                        "live_title":        metadata["title"][:150],
-                        "live_published_at": metadata["published_at"],
-                        "author":            update_author,
-                        "betalingsmur":      "ja" if paywall else "nei",
-                        "update_index":      idx,
-                        "update_timestamp":  update["timestamp"],
-                        "update_text":       update["text"],
-                        "update_word_count": len(update["text"].split()),
-                        "parsed_at":         timestamp,
-                    })
+                        metadata, updates, is_live_blog = parse_live(soup)
 
-                total_updates += len(updates)
-                live_found_per_site[site] = live_found_per_site.get(site, 0) + 1
-                print(f"    → {len(updates)} oppdateringer hentet")
+                        if is_fallback and not is_live_blog:
+                            print(f"    → Ikke LiveBlogPosting, hopper over")
+                            continue
 
-            except Exception as exc:
-                print(f"    FEIL: {exc}")
+                        if not updates:
+                            print(f"    → Ingen oppdateringer funnet")
+                            continue
 
-    print(f"\n  Ferdig — {total_updates} oppdateringer (rader) skrevet til {out_path}")
+                        paywall = _is_paywalled(soup)
+
+                        for idx, update in enumerate(updates, 1):
+                            update_author = update.get("author") or metadata.get("author", "") or "n/a"
+                            writer.writerow({
+                                "site":              site,
+                                "url":               url,
+                                "live_title":        metadata["title"][:150],
+                                "live_published_at": metadata["published_at"],
+                                "author":            update_author,
+                                "betalingsmur":      "ja" if paywall else "nei",
+                                "update_index":      idx,
+                                "update_timestamp":  update["timestamp"],
+                                "update_text":       update["text"],
+                                "update_word_count": len(update["text"].split()),
+                                "parsed_at":         timestamp,
+                            })
+
+                        site_updates += len(updates)
+                        total_updates += len(updates)
+                        live_found    += 1
+                        print(f"    → {len(updates)} oppdateringer hentet")
+
+                    except Exception as exc:
+                        print(f"    FEIL: {exc}")
+
+                    finally:
+                        done_count += 1
+
+        finally:
+            if pw_browser:
+                pw_browser.close()
+            if pw_obj:
+                pw_obj.stop()
+
+        print(f"  {site}: {site_updates} oppdateringer skrevet til {out_path.name}")
+
+    print(f"\n  Ferdig — {total_updates} oppdateringer totalt skrevet til {folder}")
 
 
 _DOMAIN_TO_SITE = {
@@ -501,29 +600,29 @@ _DOMAIN_TO_SITE = {
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Hent LIVE-artikler som individuelle oppdateringer")
-    parser.add_argument("--file",  default=None,  help="Sti til CSV-fil med lenker")
-    parser.add_argument("--url",   default=None,  help="Test én enkelt URL direkte")
-    parser.add_argument("--sites", nargs="+", default=None, help="Aviser å hente (standard: alle)")
-    parser.add_argument("--rate",  type=float, default=1.5,  help="Sekunder mellom requests")
-    parser.add_argument("--limit", type=int,   default=None, help="Maks antall LIVE-lenker per avis")
+    parser.add_argument("--file",   required=True, help="Sti til CSV-fil med lenker (f.eks. data/merged_urls_19.05.csv)")
+    parser.add_argument("--folder", default=None,  help="Mappe for output (standard: automatisk run-mappe)")
+    parser.add_argument("--url",    default=None,  help="Test én enkelt URL direkte")
+    parser.add_argument("--sites",  nargs="+", default=None, help="Aviser å hente (standard: alle)")
+    parser.add_argument("--rate",   type=float, default=1.5,  help="Sekunder mellom requests")
+    parser.add_argument("--limit",  type=int,   default=None, help="Maks antall LIVE-lenker per avis")
     args = parser.parse_args()
 
-    out_path = get_run_folder() / "live_articles.csv"
+    folder    = Path(args.folder) if args.folder else get_run_folder()
+    links_csv = Path(args.file)
 
     if args.url:
         from urllib.parse import urlparse as _urlparse
+        import tempfile, os
         netloc = _urlparse(args.url).netloc.lstrip("www.")
         site   = _DOMAIN_TO_SITE.get(netloc, netloc)
-        # Write a temporary single-row CSV and run fetch
-        import tempfile, os
         with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False, encoding="utf-8") as tmp:
             tmp.write("url,site,category\n")
             tmp.write(f"{args.url},{site},LIVE\n")
             tmp_path = tmp.name
         try:
-            fetch_live_articles(Path(tmp_path), out_path, rate=args.rate)
+            fetch_live_articles(Path(tmp_path), folder, rate=args.rate)
         finally:
             os.unlink(tmp_path)
     else:
-        links_csv = Path(args.file) if args.file else get_run_folder() / "links.csv"
-        fetch_live_articles(links_csv, out_path, sites=args.sites, rate=args.rate, limit=args.limit)
+        fetch_live_articles(links_csv, folder, sites=args.sites, rate=args.rate, limit=args.limit)

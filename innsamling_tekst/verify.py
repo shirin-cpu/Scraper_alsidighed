@@ -55,6 +55,7 @@ NEEDS_PLAYWRIGHT = {"politiken", "berlingske", "jyllands-posten", "kristeligt-da
 SKIP_PATTERNS = [
     "eavis.", "e-avis.", "/dagensavis", "/eavis-redirect",
     "casino.", "butik.", "nyhedsbreve.", "abonnement.",
+    "/lyd/", "/stories/", "/nyhedsbreve/", "/mine-sider/",
 ]
 
 # Section index pages: URLs whose path ENDS with one of these (no article ID after).
@@ -62,10 +63,38 @@ SKIP_PATTERNS = [
 # Must use endswith matching so real articles (/debat/kronik/ECE123...) still pass.
 _SECTION_SUFFIXES = [
     "/debat/kronik",
+    "/debat/kroniken",
     "/debat/kommentar",
+    "/debat/kommentarer",
     "/debat/ledere",
+    "/debat/laeserbreve",
+    "/debat/debatindlaeg",
+    "/debat/klummer",
+    "/debat/dagenstegning",
+    "/mad/opskrifter/morgenmad",
+    "/mad/opskrifter/aftensmad",
+    "/mad/opskrifter/tilbehoer",
+    "/mad/opskrifter/frokost",
+    "/mad/opskrifter/soedt-og-bagvaerk",
+    "/mad/opskrifter/salater",
+    "/mad/opskrifter/drikke",
+    "/kultur/boger/boganmeldelser/krimi",
+    "/kultur/boger/boganmeldelser/skonlitteratur_boger",
+    "/danmark/politik/folketinget/parti_faer",
+    "/nyheder/viden",
+    "/nyheder/viden/teknologi",
+    "/nyheder/viden/natur",
+    "/nyheder/viden/sundhed",
+    "/nyheder/samfund/vejret",
+    "/nyheder/politik/folketingsvalg",
+    "/sporten/fodbold/superliga",
+    "/sporten/fodbold/landsholdet",
 ]
-LIVE_PATTERNS = ["/live", "liveblog", "live-blog", "direkte", "/sport/live"]
+LIVE_PATTERNS = [
+    "/live", "liveblog", "live-blog", "direkte", "/sport/live",
+    "seneste-nyt", "seneste-sport", "seneste-og-vigtigste",
+    "focusId=", "foelg-", "/tema/",
+]
 
 
 def _is_section_page(url: str) -> bool:
@@ -162,6 +191,10 @@ def fetch_article(url: str, session: requests.Session, rate: float = 1.0) -> Bea
 def _check_paywall_from_soup(soup: BeautifulSoup) -> bool:
     """Detect paywall from a soup fetched WITHOUT session (unauthenticated view)."""
     _NEWS_TYPES = {"NewsArticle", "Article", "ReportageNewsArticle"}
+
+    # JSON-LD isAccessibleForFree: false — only trust if article also has limited content.
+    # KD and Information incorrectly set this on open articles that show full text to anonymous users.
+    _iaf_paywalled = False
     for script in soup.find_all("script", type="application/ld+json"):
         try:
             data = json.loads(script.string or "")
@@ -171,9 +204,20 @@ def _check_paywall_from_soup(soup: BeautifulSoup) -> bool:
                 data = next((d for d in data if d.get("@type") in _NEWS_TYPES), {})
             iaf = data.get("isAccessibleForFree", None)
             if iaf is False or str(iaf).lower() == "false":
-                return True
+                _iaf_paywalled = True
         except Exception:
             continue
+    if _iaf_paywalled:
+        _article_sels = ['[class*="article-body"]', '[class*="article__body"]',
+                         '[class*="articleBody"]', '[class*="body-text"]',
+                         '[class*="article-content"]', 'article']
+        _has_content = any(
+            (c := soup.select_one(s)) is not None and len(c.get_text().split()) > 100
+            for s in _article_sels
+        )
+        if not _has_content:
+            return True
+
     tier = soup.find("meta", property="article:content_tier")
     if tier and tier.get("content", "").lower() == "locked":
         return True
@@ -183,9 +227,21 @@ def _check_paywall_from_soup(soup: BeautifulSoup) -> bool:
     if (soup.find(id="paywall")
             or soup.select_one("article.premium")
             or soup.select_one('[class*="premium--faded"]')
-            or soup.select_one('[class*="paywall"]')
             or soup.select_one('[class*="article--premium"]')):
         return True
+    # Piano-based paywalls: JS strips the article body for non-subscribers.
+    # BT shows ~34-word teaser, so threshold raised to 50. JP caught by "for abonnenter".
+    for sel in ['[class*="article-body"]', '[class*="article__body"]',
+                '[class*="articleBody"]', '[class*="body-text"]',
+                '[class*="article-content"]', 'article']:
+        container = soup.select_one(sel)
+        if container:
+            txt = container.get_text()
+            if len(txt.split()) < 50:
+                return True
+            if "for abonnenter" in txt.lower():
+                return True
+            break
     return False
 
 
@@ -290,6 +346,13 @@ def fetch_article_playwright(url: str, site: str, rate: float = 1.0,
                 BeautifulSoup(page_pub.content(), "html.parser")
             )
             ctx_pub.close()
+            # isPremium: false in the authenticated page overrides Piano anonymous detection.
+            # This catches free registration-wall articles (e.g. Politiken) that look paywalled
+            # to anonymous users but are actually open with a free account.
+            if is_paywalled:
+                _m = re.search(r'"isPremium"\s*:\s*(true|false)', html, re.IGNORECASE)
+                if _m and _m.group(1).lower() == "false":
+                    is_paywalled = False
 
         browser.close()
 
@@ -411,6 +474,12 @@ def extract_content(soup: BeautifulSoup) -> dict:
                 result["ingress"]      = data.get("description", "")
                 result["published_at"] = _to_danish_time(data.get("datePublished", ""))
                 result["author"]       = _extract_author(data)
+                # Publisher orgs are set by CMS on wire stories — clear so DOM selectors
+                # can find the real journalist name further down.
+                _PUB_ORGS_LC = {"berlingske media a/s", "berlingske media",
+                                 "dk mediehus a/s", "jp/politikens hus a/s"}
+                if result["author"].lower() in _PUB_ORGS_LC:
+                    result["author"] = ""
                 result["billeder"]     = _extract_images(data, soup)
                 # isAccessibleForFree: false means subscription-only content
                 iaf = data.get("isAccessibleForFree", None)
@@ -504,9 +573,12 @@ def extract_content(soup: BeautifulSoup) -> dict:
         "berlingske media a/s", "berlingske media", "dk mediehus a/s",
         "jp/politikens hus a/s", "tv 2 / danmark a/s",
     }
+    if isinstance(result["author"], list):
+        result["author"] = ", ".join(str(a) for a in result["author"] if a)
     _ritzau_candidate = (
         not result["author"]
         or result["author"].lower() in _PUBLISHER_ORGS
+        or bool(re.search(r'\britzau\b', result["author"], re.IGNORECASE))
     )
     if _ritzau_candidate:
         _has_ritzau_link = soup.find("a", href=lambda h: h and "ritzau" in h.lower())
@@ -518,7 +590,8 @@ def extract_content(soup: BeautifulSoup) -> dict:
                 or re.search(r'©\s*ritzau', _text, re.IGNORECASE)
                 or re.search(r'kilde[:\s]+ritzau', _text, re.IGNORECASE)
                 or re.search(r'\baf\s+ritzau\b', _text, re.IGNORECASE)
-                or re.search(r'\britzau\b', _byline_text, re.IGNORECASE)):
+                or re.search(r'\britzau\b', _byline_text, re.IGNORECASE)
+                or soup.find(string=re.compile(r'^\s*ritzau\s*$', re.IGNORECASE))):
             result["author"] = "Ritzau"
 
     if not result["author"]:
@@ -548,10 +621,36 @@ def extract_content(soup: BeautifulSoup) -> dict:
                 article_container = container
                 break
 
+    # Berlingske: teksten sitter i <p class="ArticleBody_paragraphNode__...">
+    if not result["full_text"]:
+        paras = soup.select('p[class*="ArticleBody_paragraphNode"]')
+        if paras:
+            blocks = [p.get_text().strip() for p in paras if len(p.get_text().split()) > 1]
+            if blocks:
+                result["full_text"] = "\n\n".join(blocks)
+
     # Strip cookie consent boilerplate that leaks in as first paragraph (Politiken)
     if result["full_text"] and result["full_text"].startswith("Nogle af de data"):
         paras = result["full_text"].split("\n\n")
         result["full_text"] = "\n\n".join(paras[1:])
+
+    # Politiken opinion genres: "Leder afMarcus Rubin" or "Kronik af X" as first paragraph.
+    # Extract the author name if we don't have one yet, then strip the genre header.
+    if result["full_text"]:
+        _paras = result["full_text"].split("\n\n")
+        _m = re.match(
+            r'^(Leder|Kronik|Kommentar|Analyse|Essay|Klumme)\s*af\s*(.+)$',
+            _paras[0].strip(), re.IGNORECASE
+        )
+        if _m:
+            _genre_author = _m.group(2).strip()
+            if result["author"] in {"", "n/a"} and _genre_author:
+                result["author"] = _genre_author
+            _paras = _paras[1:]
+            # Drop next paragraph if it is a bare job title (≤3 words, no sentence-ending punctuation)
+            if _paras and len(_paras[0].split()) <= 3 and not re.search(r'[.!?]', _paras[0]):
+                _paras = _paras[1:]
+            result["full_text"] = "\n\n".join(_paras)
 
     # Remove ingress duplication: some sites (TV2) include the ingress as the first
     # paragraph of the article body — strip it so it doesn't appear twice.
@@ -597,6 +696,11 @@ def extract_content(soup: BeautifulSoup) -> dict:
         cx = soup.find("meta", attrs={"name": "cXenseParse:pay"})
         if cx and cx.get("content", "").lower() in {"paid", "locked", "metered", "subscription"}:
             result["paywall"] = True
+    # Piano JS-variabel: window.__pianoContentData = {"premium":true, ...}
+    if not result["paywall"]:
+        piano_script = soup.find("script", string=re.compile(r'__pianoContentData'))
+        if piano_script and re.search(r'"premium"\s*:\s*true', piano_script.string or ""):
+            result["paywall"] = True
     # Broader premium class patterns (BT/Berlingske, Piano-based sites)
     if not result["paywall"]:
         result["paywall"] = bool(
@@ -627,6 +731,14 @@ def extract_content(soup: BeautifulSoup) -> dict:
     _JUNK_INGRESS = {"læs mere her", "læs mere", "read more", "se mere"}
     if result["ingress"].strip().lower() in _JUNK_INGRESS:
         result["ingress"] = ""
+
+    # Fallback to meta name="description" if og:description was junk or missing
+    if not result["ingress"]:
+        tag = soup.find("meta", attrs={"name": "description"})
+        if tag:
+            val = tag.get("content", "").strip()
+            if val and val.lower() not in _JUNK_INGRESS:
+                result["ingress"] = val
 
     return result
 
